@@ -112,16 +112,6 @@ footer{padding:12px 0 40px;font-size:13px;color:var(--muted)}
 </header>
 <main class="wrap" id="list"></main>
 <section class="wrap adminbox">
-  <details id="bakBox">
-    <summary>Sichern und laden</summary>
-    <p class="sub">Damit nichts verloren geht: Lade zwischendurch und am Ende eine Sicherung herunter.</p>
-    <p class="row"><button class="btn pri" id="bakJson" type="button">Sicherung speichern</button><button class="btn" id="bakLoad" type="button">Sicherung laden</button><input id="bakFile" type="file" accept="application/json,.json" hidden></p>
-    <p class="row"><button class="btn" id="bakHtml" type="button">Fertige Kalender-Datei speichern</button></p>
-    <p id="bakMsg" class="save" role="status"></p>
-    <p class="sub">Die „fertige Kalender-Datei“ ist eine einzelne HTML-Datei mit allen Türchen, Sternen und Notizen. Sie lässt sich später per Doppelklick wieder öffnen. Fotos, die du über „Foto hinzufügen“ ergänzt hast, sind dabei.</p>
-  </details>
-</section>
-<section class="wrap adminbox">
   <details id="admBox">
     <summary>Admin: Türchen sperren und freischalten</summary>
     <div id="admLogin" class="row"><input id="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN" aria-label="PIN"><button class="btn pri" id="pinBtn" type="button">Anmelden</button><span id="pinMsg" class="save"></span></div>
@@ -138,7 +128,6 @@ footer{padding:12px 0 40px;font-size:13px;color:var(--muted)}
 <script>
 (function(){
 'use strict';
-var SRC=document.documentElement.outerHTML;
 var SAVED=null;try{var se=document.getElementById('saved-data');if(se&&se.textContent.trim())SAVED=JSON.parse(se.textContent)}catch(e){SAVED=null}
 var CATS=[
  {k:'rum',n:'Rum',c:'#8a4b2a'},
@@ -224,35 +213,6 @@ function cleanRec(x){
 }
 function savedT(){var m={};if(SAVED&&Array.isArray(SAVED.tastings))SAVED.tastings.forEach(function(x){var c=cleanRec(x);if(c)m[c.articleId+'__'+c.rk]=c});return m}
 function mergeT(a,b){var m={},k;for(k in a)m[k]=a[k];for(k in b){var c=cleanRec(b[k]);if(c&&(!m[k]||c.updated>=m[k].updated))m[k]=c}return m}
-function download(name,type,text){try{var b=new Blob([text],{type:type}),u=URL.createObjectURL(b),a=document.createElement('a');a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(u)},4000);return true}catch(e){return false}}
-function collect(){
- var photos={};A.forEach(function(a){var l=LS.raw('pb.p.'+a.id);if(l&&l.indexOf('data:image/')===0)photos[a.id]=l;else if(SAVED&&SAVED.photos&&typeof SAVED.photos[a.id]==='string')photos[a.id]=SAVED.photos[a.id]});
- var ts=[];for(var k in S.tastings){var c=cleanRec(S.tastings[k]);if(c&&hasContent(c))ts.push(c)}
- return{v:1,saved:new Date().toISOString(),tastings:ts,photos:photos}
-}
-function stamp(){var d=new Date();return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2)}
-function bakMsg(t){$('#bakMsg').textContent=t}
-function doJson(){flushAll();var ok=download('adventskalender-2026-sicherung-'+stamp()+'.json','application/json',JSON.stringify(collect()));bakMsg(ok?'Sicherung erstellt. Schau in deinen Downloads.':'Der Download ging nicht. Öffne die Datei-Version und versuche es dort.')}
-function doHtml(){
- flushAll();var d=collect();d.locked=[];
- var SD='saved-'+'data',CL='</scr'+'ipt>';
- var src=SRC.replace(new RegExp('<script id="'+SD+'"[^>]*>[\\s\\S]*?'+CL),'');
- var tag='<script id="'+SD+'" type="application/json">'+JSON.stringify(d).replace(/</g,'\\u003c')+CL;
- var i=src.indexOf('</head>');if(i<0){bakMsg('Das ging nicht. Bitte nimm die Sicherungsdatei.');return}
- var out='<!DOCTYPE html>\n'+src.slice(0,i)+tag+'\n'+src.slice(i);
- var ok=download('adventskalender-2026-fertig-'+stamp()+'.html','text/html',out);
- bakMsg(ok?'Fertige Kalender-Datei erstellt. Schau in deinen Downloads.':'Der Download ging nicht. Öffne die Datei-Version und versuche es dort.')
-}
-async function doLoad(file){
- try{
-  var d=JSON.parse(await file.text());if(!d||!Array.isArray(d.tastings))throw new Error('x');
-  var recs=d.tastings.map(cleanRec).filter(Boolean),n=0;
-  if(d.photos&&typeof d.photos==='object')A.forEach(function(a){var p=d.photos[a.id];if(typeof p==='string'&&p.indexOf('data:image/')===0&&p.length<400000)LS.setRaw('pb.p.'+a.id,p)});
-  if(db){for(var i=0;i<recs.length;i++){await db.doc('tastings/'+recs[i].articleId+'__'+recs[i].rk).set(recs[i]);n++}}
-  else{var all=LS.get('pb.t',{});recs.forEach(function(c){var k=c.articleId+'__'+c.rk;if(!all[k]||c.updated>=all[k].updated){all[k]=c}n++});LS.set('pb.t',all);S.tastings=mergeT(savedT(),all);reindex()}
-  refreshAll();bakMsg(n+' Einträge geladen.');
- }catch(e){bakMsg('Die Datei konnte nicht gelesen werden. Ist es eine Sicherung aus dem Adventskalender?')}
-}
 function slug(n){return n.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,24)}
 function rk(){return slug(S.rater)}
 function hasContent(r){return !!(r&&(r.stars>0||(r.note&&r.note.length)||(r.tags&&r.tags.length)))}
@@ -449,9 +409,6 @@ function start(d){
  var on=$('#onlyNew');on.checked=S.onlyNew;on.addEventListener('change',function(){S.onlyNew=on.checked;snapState();applyFilter()});
  document.addEventListener('visibilitychange',function(){if(document.visibilityState==='hidden')flushAll()});
  window.addEventListener('pagehide',flushAll);
-$('#bakJson').addEventListener('click',doJson);$('#bakHtml').addEventListener('click',doHtml);
- $('#bakLoad').addEventListener('click',function(){$('#bakFile').click()});
- $('#bakFile').addEventListener('change',function(){var f=this.files&&this.files[0];if(f)doLoad(f);this.value=''});
  $('#pinBtn').addEventListener('click',function(){var v=$('#pin').value.trim();if(v===PIN){S.admin=true;$('#pin').value='';$('#pinMsg').textContent='';refreshAll()}else $('#pinMsg').textContent='PIN stimmt nicht.'});
  $('#logout').addEventListener('click',function(){S.admin=false;refreshAll()});
  $('#lockAll').addEventListener('click',function(){setAll(true)});
