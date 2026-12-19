@@ -88,7 +88,7 @@ textarea{width:100%;min-height:84px;padding:10px 12px;border:1px solid var(--lin
 .card[data-locked=true] .adm{background:var(--soft)}
 .adminbox{margin-top:8px}.adminbox details{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:4px 14px 12px}
 .adminbox summary{min-height:48px;display:flex;align-items:center;cursor:pointer;font-weight:600}
-.adminbox input{min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);width:140px}
+.adminbox input{min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);width:220px;max-width:100%}
 .empty{padding:28px 0;text-align:center;color:var(--muted)}
 footer{padding:12px 0 40px;font-size:13px;color:var(--muted)}
 @media (max-width:420px){.head{grid-template-columns:48px 1fr auto 14px;gap:8px}.ph{width:48px;height:60px}.ph svg{height:52px}.star{width:40px}}
@@ -115,11 +115,12 @@ footer{padding:12px 0 40px;font-size:13px;color:var(--muted)}
 <section class="wrap adminbox">
   <details id="admBox">
     <summary>Admin: Türchen sperren und freischalten</summary>
-    <div id="admLogin" class="row"><input id="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN" aria-label="PIN"><button class="btn pri" id="pinBtn" type="button">Anmelden</button><span id="pinMsg" class="save"></span></div>
+    <form id="admLogin" class="row"><input id="admMail" type="email" autocomplete="username" placeholder="E-Mail" aria-label="E-Mail" required><input id="pin" type="password" autocomplete="current-password" placeholder="Passwort" aria-label="Passwort" required><button class="btn pri" id="pinBtn" type="submit">Anmelden</button><span id="pinMsg" class="save" role="status"></span></form>
     <div id="admTools" hidden>
       <p>Admin-Modus ist an. Gesperrte Karten siehst nur du. Bei jeder Karte gibt es einen Knopf zum Sperren oder Freischalten.</p>
       <p class="row"><button class="btn" id="lockAll" type="button">Alle sperren</button><button class="btn" id="unlockAll" type="button">Alle freischalten</button><button class="btn" id="logout" type="button">Abmelden</button></p>
       <p id="lockCount" class="save"></p>
+      <p id="lockMsg" class="save" role="status"></p>
     </div>
   </details>
 </section>
@@ -179,19 +180,62 @@ function catOf(k){return CATS.filter(function(c){return c.k===k})[0]}
 function bottle(color){return '<svg viewBox="0 0 40 80" aria-hidden="true"><path d="M16 2h8v3h-1v12c0 3 8 8 8 16v40a4 4 0 0 1-4 4H13a4 4 0 0 1-4-4V33c0-8 8-13 8-16V5h-1z" fill="'+color+'"/><rect x="12" y="40" width="16" height="22" rx="2" fill="#fff" opacity=".85"/><path d="M14 33c0-5 4-9 4-13" stroke="#fff" stroke-opacity=".4" stroke-width="2" fill="none" stroke-linecap="round"/></svg>'}
 var LS={get:function(k,d){try{var v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}},set:function(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}},raw:function(k){try{return localStorage.getItem(k)}catch(e){return null}},setRaw:function(k,v){try{localStorage.setItem(k,v);return true}catch(e){return false}}};
 
-var PIN='1912';
-/* Für alle gesperrte Türchen: id hier löschen = freischalten */
+/* Ersatzliste, falls die Datenbank nicht erreichbar ist */
 var DEFAULT_LOCKED=['deanston','brigantia','williams','birnerla','diciotto','trentina','amarone','gewuerz','gin-sul','ingefaer','bratapfel'];
-var LOCK_KEY='pb.locked:'+DEFAULT_LOCKED.join(',');
 var S={admin:false,locked:new Set(),locksReady:false,rater:'',cat:'all',q:'',onlyNew:false,open:null,tastings:{},shared:{},mode:'connecting'};
 var by={},forms={},cards={},secs={},heads={};
 
 var NUM={};(function(){var n=0;CATS.forEach(function(c){A.forEach(function(a){if(a.cat===c.k)NUM[a.id]=++n})})})();
 function isLocked(id){return !S.locksReady||S.locked.has(id)}
 function hidden_(id){return isLocked(id)&&!S.admin}
-function saveLocks(){LS.set(LOCK_KEY,Array.from(S.locked))}
-function toggleLock(id){S.locksReady=true;if(S.locked.has(id))S.locked.delete(id);else S.locked.add(id);saveLocks();refreshAll()}
-function setAll(lock){S.locksReady=true;S.locked=new Set(lock?A.map(function(a){return a.id}):[]);saveLocks();refreshAll()}
+/* Sperren: liegen gemeinsam in der Datenbank (Tabelle doors). Ändern darf nur der angemeldete Admin. */
+var API='https://fmnotpfpfwleojiogiob.supabase.co',token=null,lockEdits=0,lockBusy=0,lockChain=Promise.resolve();
+function admMsg(t){$('#pinMsg').textContent=t;$('#lockMsg').textContent=t}
+function setLocked(arr){S.locked=new Set(arr.map(String));S.locksReady=true}
+async function loadLocks(){
+ var e=lockEdits;
+ try{
+  var res=await fetch(API+'/rest/v1/doors?id=eq.main&select=locked',{headers:{apikey:SB.key},cache:'no-store'});
+  if(!res.ok)throw new Error('HTTP '+res.status);
+  var rows=await res.json();if(!rows.length||!Array.isArray(rows[0].locked))throw new Error('leer');
+  if(e!==lockEdits||lockBusy)return;
+  var old=Array.from(S.locked).sort().join(),was=S.locksReady;
+  setLocked(rows[0].locked);LS.set('pb.doors',rows[0].locked);
+  if(!was||Array.from(S.locked).sort().join()!==old)refreshAll();
+ }catch(x){if(!S.locksReady){setLocked(LS.get('pb.doors',DEFAULT_LOCKED));refreshAll()}}
+}
+function endAdmin(t){S.admin=false;token=null;admMsg(t||'');refreshAll()}
+function changeLocks(arr){
+ if(!token)return;
+ lockEdits++;lockBusy++;setLocked(arr);refreshAll();admMsg('Speichert …');
+ lockChain=lockChain.then(async function(){
+  var st=0,ok=false;
+  try{
+   var res=await fetch(API+'/rest/v1/doors?id=eq.main',{method:'PATCH',headers:{apikey:SB.key,Authorization:'Bearer '+token,'Content-Type':'application/json',Prefer:'return=representation'},body:JSON.stringify({locked:arr})});
+   st=res.status;ok=res.ok&&(await res.json()).length===1;
+  }catch(e){ok=false}
+  lockBusy--;lockEdits++;
+  if(ok)admMsg('Für alle gespeichert ✓');
+  else{if(st===401)endAdmin('Anmeldung abgelaufen. Bitte neu anmelden, die letzte Änderung wurde nicht gespeichert.');else admMsg('Nicht gespeichert. Bitte versuche es noch einmal.');await loadLocks()}
+ });
+}
+function toggleLock(id){var n=new Set(S.locked);if(n.has(id))n.delete(id);else n.add(id);changeLocks(Array.from(n))}
+function setAll(lock){if(confirm(lock?'Wirklich alle Türchen für alle sperren?':'Wirklich alle Türchen für alle freischalten?'))changeLocks(lock?A.map(function(a){return a.id}):[])}
+async function login(ev){
+ ev.preventDefault();var b=$('#pinBtn');b.disabled=true;admMsg('Anmelden …');
+ try{
+  var res=await fetch(API+'/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey:SB.key,'Content-Type':'application/json'},body:JSON.stringify({email:$('#admMail').value.trim(),password:$('#pin').value})});
+  if(res.status===400||res.status===401||res.status===422)admMsg('E-Mail oder Passwort stimmt nicht.');
+  else if(!res.ok)throw new Error('HTTP '+res.status);
+  else{
+   var t=(await res.json()).access_token,chk=await fetch(API+'/rest/v1/admins?select=user_id',{headers:{apikey:SB.key,Authorization:'Bearer '+t}});
+   if(!chk.ok)throw new Error('HTTP '+chk.status);
+   if((await chk.json()).length!==1)admMsg('Dieses Konto ist nicht als Admin eingetragen.');
+   else{token=t;S.admin=true;$('#pin').value='';admMsg('');refreshAll()}
+  }
+ }catch(e){admMsg('Anmeldung gerade nicht möglich. Bitte versuche es später noch einmal.')}
+ b.disabled=false;
+}
 function applyLock(id){
  var c=cards[id],hide=hidden_(id),lk=S.locked.has(id);
  c._lockbox.hidden=!hide;c._head.hidden=hide;
@@ -377,7 +421,7 @@ function renderChips(){
 
 /* Verbindung: Bewertungen laden und regelmäßig auffrischen */
 async function load(){
- if(loading)return;loading=true;
+ loadLocks();if(loading)return;loading=true;
  try{
   if(Object.keys(pending).length)await send();
   var w=writes,res=await fetch(SB.url+'?select=article_id,rk,rater,stars,tags,note,updated&order=updated.asc',{headers:{apikey:SB.key},cache:'no-store'});
@@ -394,7 +438,7 @@ function oldRecs(){var all=LS.get('pb.t',{})||{},out=[];for(var k in all){var c=
 function offerOld(){var n=oldRecs().length,b=$('#oldUp');b.hidden=!n;b.textContent=n+(n===1?' ältere Bewertung':' ältere Bewertungen')+' von diesem Gerät für alle hochladen'}
 function uploadOld(){oldRecs().forEach(function(c){pending[c.articleId+'__'+c.rk]=c});LS.set('pb.pending',pending);rebuild();refreshAll();offerOld();send()}
 function connect(){
- S.locked=new Set(LS.get(LOCK_KEY,DEFAULT_LOCKED));S.locksReady=true;rebuild();refreshAll();
+ rebuild();refreshAll();
  $('#oldUp').addEventListener('click',uploadOld);
  load();
  setInterval(function(){if(document.visibilityState==='visible')load()},15000);
@@ -422,8 +466,8 @@ function start(d){
  var on=$('#onlyNew');on.checked=S.onlyNew;on.addEventListener('change',function(){S.onlyNew=on.checked;snapState();applyFilter()});
  document.addEventListener('visibilitychange',function(){if(document.visibilityState==='hidden')flushAll()});
  window.addEventListener('pagehide',flushAll);
- $('#pinBtn').addEventListener('click',function(){var v=$('#pin').value.trim();if(v===PIN){S.admin=true;$('#pin').value='';$('#pinMsg').textContent='';refreshAll()}else $('#pinMsg').textContent='PIN stimmt nicht.'});
- $('#logout').addEventListener('click',function(){S.admin=false;refreshAll()});
+ $('#admLogin').addEventListener('submit',login);
+ $('#logout').addEventListener('click',function(){endAdmin('')});
  $('#lockAll').addEventListener('click',function(){setAll(true)});
  $('#unlockAll').addEventListener('click',function(){setAll(false)});
  refreshAll();
