@@ -81,7 +81,6 @@ textarea{width:100%;min-height:84px;padding:10px 12px;border:1px solid var(--lin
 .oth .s{color:var(--star)}
 .btn{min-height:44px;padding:8px 16px;border:1px solid var(--line);border-radius:10px;background:var(--card);cursor:pointer}
 .btn.pri{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
-.photo{margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:13px;color:var(--muted)}
 .lockbox{display:grid;grid-template-columns:56px 1fr auto;gap:12px;align-items:center;padding:12px;min-height:76px;background:repeating-linear-gradient(135deg,var(--soft) 0 10px,var(--card) 10px 20px)}
 .door{width:48px;height:60px;border-radius:8px 8px 4px 4px;background:var(--accent);color:var(--accent-ink);display:flex;align-items:center;justify-content:center;font-size:28px;line-height:1}
 .adm{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:6px 14px 10px;font-size:13px;color:var(--muted)}
@@ -269,18 +268,6 @@ function setMode(m){S.mode=m;var el=$('#mode');var t={connecting:'Verbinde …',
 function photoSrc(id){var s=S.shared[id];if(s&&/^[A-Za-z0-9_-]{6,80}$/.test(s))return '/_blob/'+s;var l=LS.raw('pb.p.'+id);if(l&&l.indexOf('data:image/')===0)return l;var sp=SAVED&&SAVED.photos&&SAVED.photos[id];if(typeof sp==='string'&&sp.indexOf('data:image/')===0)return sp;return IMG[id]||null}
 function paintPhoto(id){var box=heads[id];var src=photoSrc(id);box.replaceChildren();if(src){box.append(h('img',{src:src,alt:'Foto: '+artOf(id).name,loading:'lazy'}))}else{box.innerHTML=bottle(catOf(artOf(id).cat).c)}}
 function artOf(id){return A.filter(function(a){return a.id===id})[0]}
-function shrink(file,max,q){return new Promise(function(res,rej){var u=URL.createObjectURL(file),im=new Image();im.onload=function(){var s=Math.min(1,max/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(im.width*s));c.height=Math.max(1,Math.round(im.height*s));c.getContext('2d').drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);c.toBlob(function(b){b?res(b):rej(new Error('Das Bild ließ sich nicht verkleinern.'))},'image/jpeg',q)};im.onerror=function(){URL.revokeObjectURL(u);rej(new Error('Das Bild ist nicht lesbar.'))};im.src=u})}
-function toDataURL(b){return new Promise(function(res,rej){var r=new FileReader();r.onload=function(){res(r.result)};r.onerror=function(){rej(new Error('Lesefehler'))};r.readAsDataURL(b)})}
-async function setPhoto(id,file,msg){
- try{
-  msg.textContent='Foto wird verarbeitet …';
-   var small=await shrink(file,200,.7);
-   var url=await toDataURL(small);
-   if(!LS.setRaw('pb.p.'+id,url))throw new Error('Kein Speicherplatz im Browser.');
-   paintPhoto(id);
-  msg.textContent='Foto auf diesem Gerät gespeichert.';
- }catch(e){msg.textContent='Foto nicht gespeichert: '+(e&&e.message?e.message:'Fehler')}
-}
 
 /* Karten */
 function buildCard(a){
@@ -311,11 +298,6 @@ function buildCard(a){
  f.others=h('div');
  f.fs=h('fieldset',{class:'mine'},h('h3',{text:'Euer Eindruck'}),h('div',{class:'save',style:'margin:0 0 4px'},'Du bewertest als ',f.who),h('div',{class:'stars',role:'group','aria-label':'Sterne'},f.starBtns),h('div',{class:'tags',role:'group','aria-label':'Aromen'},f.tagBtns),f.ta,f.state);
  panel.append(f.fs,f.others);
- /* Foto */
- var msg=h('span');
- var file=h('input',{type:'file',accept:'image/*',hidden:true});
- file.addEventListener('change',function(){var x=file.files&&file.files[0];if(x)setPhoto(a.id,x,msg);file.value=''});
- panel.append(h('div',{class:'photo'},h('button',{class:'btn',type:'button',onclick:function(){file.click()}},'Foto der Flasche hinzufügen'),msg,file));
  forms[a.id]=f;f.stat=statEl;
  var n=NUM[a.id];
  var lockbox=h('div',{class:'lockbox'},h('span',{class:'door','aria-hidden':'true',text:'🎁'}),h('span',{class:'ttl'},h('b',{text:'Noch verschlossen'}),h('span',{class:'sub2',text:'Geht bald auf.'})),h('span',{'aria-hidden':'true',text:'🔒'}));
