@@ -107,6 +107,7 @@ footer{padding:12px 0 40px;font-size:13px;color:var(--muted)}
     <div class="row filt">
       <input id="q" type="search" placeholder="Suchen …" aria-label="Suchen">
       <label class="tg"><input id="onlyNew" type="checkbox"> nur noch nicht probiert</label>
+      <button class="btn" id="oldUp" type="button" hidden></button>
     </div>
   </div>
 </header>
@@ -183,13 +184,12 @@ var PIN='1912';
 var DEFAULT_LOCKED=['deanston','brigantia','williams','birnerla','diciotto','trentina','amarone','gewuerz','gin-sul','ingefaer','bratapfel'];
 var LOCK_KEY='pb.locked:'+DEFAULT_LOCKED.join(',');
 var S={admin:false,locked:new Set(),locksReady:false,rater:'',cat:'all',q:'',onlyNew:false,open:null,tastings:{},shared:{},mode:'connecting'};
-var db=null,by={},forms={},cards={},secs={},heads={};
-var resolveReady,ready=new Promise(function(r){resolveReady=r});
+var by={},forms={},cards={},secs={},heads={};
 
 var NUM={};(function(){var n=0;CATS.forEach(function(c){A.forEach(function(a){if(a.cat===c.k)NUM[a.id]=++n})})})();
 function isLocked(id){return !S.locksReady||S.locked.has(id)}
 function hidden_(id){return isLocked(id)&&!S.admin}
-function saveLocks(){var arr=Array.from(S.locked);if(db){db.doc('config/doors').set({locked:arr,updated:Date.now()}).catch(function(){})}else LS.set(LOCK_KEY,arr)}
+function saveLocks(){LS.set(LOCK_KEY,Array.from(S.locked))}
 function toggleLock(id){S.locksReady=true;if(S.locked.has(id))S.locked.delete(id);else S.locked.add(id);saveLocks();refreshAll()}
 function setAll(lock){S.locksReady=true;S.locked=new Set(lock?A.map(function(a){return a.id}):[]);saveLocks();refreshAll()}
 function applyLock(id){
@@ -211,8 +211,6 @@ function cleanRec(x){
  var tg=Array.isArray(x.tags)?x.tags.filter(function(t){return TAGS.indexOf(t)>=0}):[];
  return{articleId:String(x.articleId),rater:rater,rk:k,stars:st,tags:tg,note:String(x.note||'').slice(0,1000),updated:Number(x.updated)||0};
 }
-function savedT(){var m={};if(SAVED&&Array.isArray(SAVED.tastings))SAVED.tastings.forEach(function(x){var c=cleanRec(x);if(c)m[c.articleId+'__'+c.rk]=c});return m}
-function mergeT(a,b){var m={},k;for(k in a)m[k]=a[k];for(k in b){var c=cleanRec(b[k]);if(c&&(!m[k]||c.updated>=m[k].updated))m[k]=c}return m}
 function slug(n){return n.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,24)}
 function rk(){return slug(S.rater)}
 function hasContent(r){return !!(r&&(r.stars>0||(r.note&&r.note.length)||(r.tags&&r.tags.length)))}
@@ -221,7 +219,7 @@ function starTxt(n){n=Math.max(0,Math.min(5,n|0));return '★★★★★'.slice
 function stat(id){var rs=(by[id]||[]).filter(function(r){return r.stars>0});if(!rs.length)return null;var s=0;rs.forEach(function(r){s+=r.stars});return{avg:s/rs.length,n:rs.length}}
 function snapState(){var hot=window.claude&&window.claude.hot;if(hot&&hot.snapshot)hot.snapshot(function(){return{rater:S.rater,cat:S.cat,q:S.q,onlyNew:S.onlyNew,open:S.open}})}
 
-function setMode(m){S.mode=m;var el=$('#mode');var t={connecting:'Verbinde …',shared:'● Gemeinsam gespeichert',local:'● Nur auf diesem Gerät gespeichert',slow:'Speicher antwortet noch nicht …',error:'Speicher nicht erreichbar'}[m]||'';el.textContent=t;el.className='mode'+(m==='shared'?' ok':'')}
+function setMode(m){S.mode=m;var el=$('#mode');var t={connecting:'Verbinde …',shared:'● Gemeinsam gespeichert, für alle mit dem Link sichtbar',error:'Speicher gerade nicht erreichbar, neuer Versuch folgt'}[m]||'';el.textContent=t;el.className='mode'+(m==='shared'?' ok':'')}
 
 /* Fotos */
 function photoSrc(id){var s=S.shared[id];if(s&&/^[A-Za-z0-9_-]{6,80}$/.test(s))return '/_blob/'+s;var l=LS.raw('pb.p.'+id);if(l&&l.indexOf('data:image/')===0)return l;var sp=SAVED&&SAVED.photos&&SAVED.photos[id];if(typeof sp==='string'&&sp.indexOf('data:image/')===0)return sp;return IMG[id]||null}
@@ -232,20 +230,11 @@ function toDataURL(b){return new Promise(function(res,rej){var r=new FileReader(
 async function setPhoto(id,file,msg){
  try{
   msg.textContent='Foto wird verarbeitet …';
-  var assets=null;
-  if(db){try{assets=await window.claude.use('assets')}catch(e){assets=null}}
-  if(db&&assets){
-   var blob=await shrink(file,420,.82);
-   var up=await assets.upload(blob);
-   await db.doc('photos/'+id).set({assetId:up.id,updated:Date.now()});
-   msg.textContent='Foto gespeichert und für alle sichtbar.';
-  }else{
    var small=await shrink(file,200,.7);
    var url=await toDataURL(small);
    if(!LS.setRaw('pb.p.'+id,url))throw new Error('Kein Speicherplatz im Browser.');
    paintPhoto(id);
-   msg.textContent=db?'Foto nur auf diesem Gerät gespeichert (Teilen geht nur mit Bearbeitungsrechten).':'Foto auf diesem Gerät gespeichert.';
-  }
+  msg.textContent='Foto auf diesem Gerät gespeichert.';
  }catch(e){msg.textContent='Foto nicht gespeichert: '+(e&&e.message?e.message:'Fehler')}
 }
 
@@ -268,11 +257,11 @@ function buildCard(a){
  dl.append(h('dt',{text:'Bestellt'}),h('dd',{text:'Mini '+cl(a.mini)+' · Art.-Nr. '+a.nr}));
  panel.append(dl,h('a',{class:'lnk',href:a.url,target:'_blank',rel:'noopener',text:'Im Shop ansehen ↗'}));
  /* Eindruck */
- var f={stars:0,tags:new Set(),dirty:false,rev:0,t:null};
- f.starBtns=[1,2,3,4,5].map(function(n){return h('button',{class:'star',type:'button','aria-label':n+' von 5 Sternen',onclick:function(){f.stars=f.stars===n?0:n;f.rev++;paintForm(a.id);queue(a.id)}},'★')});
- f.tagBtns=TAGS.map(function(t){return h('button',{class:'tag',type:'button','aria-pressed':'false',onclick:function(){f.tags.has(t)?f.tags.delete(t):f.tags.add(t);f.rev++;paintForm(a.id);queue(a.id)}},t)});
+ var f={stars:0,tags:new Set(),dirty:false,t:null};
+ f.starBtns=[1,2,3,4,5].map(function(n){return h('button',{class:'star',type:'button','aria-label':n+' von 5 Sternen',onclick:function(){f.stars=f.stars===n?0:n;f.dirty=true;paintForm(a.id);queue(a.id)}},'★')});
+ f.tagBtns=TAGS.map(function(t){return h('button',{class:'tag',type:'button','aria-pressed':'false',onclick:function(){f.tags.has(t)?f.tags.delete(t):f.tags.add(t);f.dirty=true;paintForm(a.id);queue(a.id)}},t)});
  f.ta=h('textarea',{id:'n-'+a.id,maxlength:'1000',placeholder:'Wie schmeckt er euch? Nase, Gaumen, Abgang, ob ihr ihn nachkauft …','aria-label':'Notiz zu '+a.name});
- f.ta.addEventListener('input',function(){f.dirty=true;f.rev++;queue(a.id)});
+ f.ta.addEventListener('input',function(){f.dirty=true;queue(a.id)});
  f.state=h('div',{class:'save'});
  f.who=h('span',{text:''});
  f.others=h('div');
@@ -306,7 +295,7 @@ function paintForm(id){
  f.tagBtns.forEach(function(b){b.setAttribute('aria-pressed',f.tags.has(b.textContent)?'true':'false')});
 }
 function syncForm(id){
- var f=forms[id],own=S.tastings[id+'__'+rk()]||null,has=!!S.rater.trim();
+ var f=forms[id],own=S.tastings[id+'__'+rk()]||null,has=!!rk();
  f.fs.disabled=!has;
  f.who.textContent=has?S.rater.trim():'… trag oben deinen Namen ein';
  if(!f.dirty){f.stars=own&&own.stars|0;f.tags=new Set(own&&Array.isArray(own.tags)?own.tags:[]);if(document.activeElement!==f.ta)f.ta.value=own&&typeof own.note==='string'?own.note:''}
@@ -331,28 +320,39 @@ function refreshAll(){
  renderAdmin();applyFilter();
 }
 
-/* Speichern */
-var chain={};
-function queue(id){var f=forms[id];if(!S.rater.trim())return;f.state.textContent='Speichert …';clearTimeout(f.t);f.t=setTimeout(function(){flush(id)},600)}
+/* Speichern: erst im Browser vormerken (pb.pending), dann in die gemeinsame Datenbank */
+var SB={url:'https://fmnotpfpfwleojiogiob.supabase.co/rest/v1/tastings',key:'sb_publishable_NEqzDb4JG1_Qvk6zzXy3MA_ZHG1hk-N'};
+var pending=LS.get('pb.pending',{})||{},server={},writes=0,sending=null,loading=false;
+function queue(id){var f=forms[id];if(!rk())return;f.state.textContent='Speichert …';clearTimeout(f.t);f.t=setTimeout(function(){flush(id)},600)}
 function flush(id){
- var f=forms[id];if(!f||!f.dirty&&!f.t&&f.state.textContent!=='Speichert …')return;
+ var f=forms[id];if(!f||(!f.dirty&&!f.t))return;
  clearTimeout(f.t);f.t=null;
- if(!S.rater.trim())return;
- var rev=f.rev,rec={articleId:id,rater:S.rater.trim(),rk:rk(),stars:f.stars,tags:Array.from(f.tags),note:f.ta.value.trim().slice(0,1000),updated:Date.now()};
- var key=id+'__'+rec.rk,empty=!rec.stars&&!rec.tags.length&&!rec.note;
- var run=async function(){
-  await ready;
-  try{
-   if(db){var ref=db.doc('tastings/'+key);if(empty)await ref.delete();else await ref.set(rec)}
-   else{var all=LS.get('pb.t',{});if(empty)delete all[key];else all[key]=rec;LS.set('pb.t',all);S.tastings=all;reindex()}
-   if(f.rev===rev){f.dirty=false;f.state.textContent='Gespeichert ✓'}
-   if(!db)refreshAll();
-  }catch(e){f.state.textContent='Konnte nicht gespeichert werden'+(e&&e.code==='invalid_argument'?' (dafür braucht ihr Mitmach-Rechte)':'')}
- };
- chain[key]=(chain[key]||Promise.resolve()).then(run);
- return chain[key];
+ if(!rk())return;
+ var rec={articleId:id,rater:S.rater.trim(),rk:rk(),stars:f.stars,tags:Array.from(f.tags),note:f.ta.value.trim().slice(0,1000),updated:Date.now()};
+ pending[id+'__'+rec.rk]=rec;LS.set('pb.pending',pending);f.dirty=false;
+ rebuild();refreshAll();send();
 }
 function flushAll(){A.forEach(function(a){var f=forms[a.id];if(f&&(f.dirty||f.t))flush(a.id)})}
+function rebuild(){var m={},k;for(k in server)m[k]=server[k];for(k in pending){var c=cleanRec(pending[k]);if(c)m[k]=c}S.tastings=m;reindex()}
+function send(){
+ if(sending)return sending;
+ sending=(async function(){
+  var k,failed={};
+  while((k=Object.keys(pending).filter(function(x){return !failed[x]})[0])){
+   var r=pending[k],f=forms[r.articleId],ok=false;
+   try{
+    var res=await fetch(SB.url+'?on_conflict=article_id,rk',{method:'POST',keepalive:true,headers:{apikey:SB.key,'Content-Type':'application/json',Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({article_id:r.articleId,rk:r.rk,rater:r.rater,stars:r.stars,tags:r.tags,note:r.note,updated:r.updated})});
+    ok=res.ok;
+   }catch(e){ok=false}
+   if(ok){
+    writes++;server[k]=r;
+    if(pending[k]===r){delete pending[k];LS.set('pb.pending',pending);if(f&&!f.dirty&&!f.t)f.state.textContent='Gespeichert ✓'}
+   }else{failed[k]=true;if(f)f.state.textContent='Noch nicht hochgeladen. Wird automatisch erneut versucht.'}
+  }
+  setMode(Object.keys(failed).length?'error':'shared');
+ })().finally(function(){sending=null});
+ return sending;
+}
 
 /* Filter, Chips */
 function match(a){
@@ -375,18 +375,31 @@ function renderChips(){
  CATS.forEach(function(c){mk(c.k,c.n,A.filter(function(a){return a.cat===c.k}).length)});
 }
 
-/* Verbindung */
-function useCap(name){try{return Promise.resolve(window.claude&&window.claude.use?window.claude.use(name):null).catch(function(){return null})}catch(e){return Promise.resolve(null)}}
+/* Verbindung: Bewertungen laden und regelmäßig auffrischen */
+async function load(){
+ if(loading)return;loading=true;
+ try{
+  if(Object.keys(pending).length)await send();
+  var w=writes,res=await fetch(SB.url+'?select=article_id,rk,rater,stars,tags,note,updated&order=updated.asc',{headers:{apikey:SB.key},cache:'no-store'});
+  if(!res.ok)throw new Error('HTTP '+res.status);
+  var rows=await res.json(),m={};
+  rows.forEach(function(x){var c=cleanRec({articleId:x.article_id,rater:x.rater,stars:x.stars,tags:x.tags,note:x.note,updated:x.updated});if(c)m[c.articleId+'__'+c.rk]=c});
+  if(w===writes){var before=JSON.stringify(S.tastings);server=m;rebuild();if(JSON.stringify(S.tastings)!==before)refreshAll()}
+  setMode(Object.keys(pending).length?'error':'shared');offerOld();
+ }catch(e){setMode('error')}
+ loading=false;
+}
+/* Ältere Bewertungen, die bisher nur in diesem Browser lagen, nur auf Knopfdruck teilen */
+function oldRecs(){var all=LS.get('pb.t',{})||{},out=[];for(var k in all){var c=cleanRec(all[k]);if(c&&hasContent(c)&&!S.tastings[c.articleId+'__'+c.rk])out.push(c)}return out}
+function offerOld(){var n=oldRecs().length,b=$('#oldUp');b.hidden=!n;b.textContent=n+(n===1?' ältere Bewertung':' ältere Bewertungen')+' von diesem Gerät für alle hochladen'}
+function uploadOld(){oldRecs().forEach(function(c){pending[c.articleId+'__'+c.rk]=c});LS.set('pb.pending',pending);rebuild();refreshAll();offerOld();send()}
 function connect(){
- var t=setTimeout(function(){if(S.mode==='connecting')setMode('slow')},10000);
- useCap('db').then(function(d){
-  clearTimeout(t);db=d;
-  if(!db){S.tastings=mergeT(savedT(),LS.get('pb.t',{}));S.locked=new Set(SAVED&&Array.isArray(SAVED.locked)?SAVED.locked.map(String):LS.get(LOCK_KEY,DEFAULT_LOCKED));S.locksReady=true;reindex();setMode('local');resolveReady();refreshAll();return}
-  setMode('shared');resolveReady();
-  db.collection('tastings').onSnapshot(function(snap){var m={};snap.docs.forEach(function(x){var d=x.data();if(d)m[x.id]=d});S.tastings=m;reindex();refreshAll()},function(){setMode('error')});
-  db.doc('config/doors').onSnapshot(function(snap){var d=snap.exists?snap.data():null;S.locked=new Set(d&&Array.isArray(d.locked)?d.locked.map(String):DEFAULT_LOCKED);S.locksReady=true;refreshAll()},function(){S.locked=new Set(DEFAULT_LOCKED);S.locksReady=true;refreshAll()});
-  db.collection('photos').onSnapshot(function(snap){var m={};snap.docs.forEach(function(x){var d=x.data();if(d&&d.assetId)m[x.id]=String(d.assetId)});S.shared=m;A.forEach(function(a){paintPhoto(a.id)})},function(){});
- });
+ S.locked=new Set(LS.get(LOCK_KEY,DEFAULT_LOCKED));S.locksReady=true;rebuild();refreshAll();
+ $('#oldUp').addEventListener('click',uploadOld);
+ load();
+ setInterval(function(){if(document.visibilityState==='visible')load()},15000);
+ document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible')load()});
+ window.addEventListener('online',load);
 }
 
 function start(d){
