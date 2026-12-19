@@ -82,11 +82,6 @@ textarea{width:100%;min-height:84px;padding:10px 12px;border:1px solid var(--lin
 .btn{min-height:44px;padding:8px 16px;border:1px solid var(--line);border-radius:10px;background:var(--card);cursor:pointer}
 .btn.pri{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 .photo{margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:13px;color:var(--muted)}
-.sum{margin-top:8px}
-.sum details{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:4px 14px}
-.sum summary{min-height:48px;display:flex;align-items:center;cursor:pointer;font-weight:600}
-.sum ol{padding-left:22px}
-.sum textarea{min-height:140px;font:13px/1.4 ui-monospace,Menlo,monospace}
 .lockbox{display:grid;grid-template-columns:56px 1fr auto;gap:12px;align-items:center;padding:12px;min-height:76px;background:repeating-linear-gradient(135deg,var(--soft) 0 10px,var(--card) 10px 20px)}
 .door{width:48px;height:60px;border-radius:8px 8px 4px 4px;background:var(--accent);color:var(--accent-ink);display:flex;align-items:center;justify-content:center;font-size:28px;line-height:1}
 .adm{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:6px 14px 10px;font-size:13px;color:var(--muted)}
@@ -116,14 +111,6 @@ footer{padding:12px 0 40px;font-size:13px;color:var(--muted)}
   </div>
 </header>
 <main class="wrap" id="list"></main>
-<section class="wrap sum">
-  <details id="sumBox">
-    <summary>Auswertung und Text zum Kopieren</summary>
-    <ol id="rank"></ol>
-    <p><button class="btn pri" id="copy" type="button">Als Text kopieren</button> <span id="copyMsg" class="save"></span></p>
-    <textarea id="exp" readonly aria-label="Auswertung als Text"></textarea>
-  </details>
-</section>
 <section class="wrap adminbox">
   <details id="bakBox">
     <summary>Sichern und laden</summary>
@@ -202,7 +189,10 @@ function catOf(k){return CATS.filter(function(c){return c.k===k})[0]}
 function bottle(color){return '<svg viewBox="0 0 40 80" aria-hidden="true"><path d="M16 2h8v3h-1v12c0 3 8 8 8 16v40a4 4 0 0 1-4 4H13a4 4 0 0 1-4-4V33c0-8 8-13 8-16V5h-1z" fill="'+color+'"/><rect x="12" y="40" width="16" height="22" rx="2" fill="#fff" opacity=".85"/><path d="M14 33c0-5 4-9 4-13" stroke="#fff" stroke-opacity=".4" stroke-width="2" fill="none" stroke-linecap="round"/></svg>'}
 var LS={get:function(k,d){try{var v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}},set:function(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}},raw:function(k){try{return localStorage.getItem(k)}catch(e){return null}},setRaw:function(k,v){try{localStorage.setItem(k,v);return true}catch(e){return false}}};
 
-var PIN='1912',DEFAULT_LOCKED=[];
+var PIN='1912';
+/* Für alle gesperrte Türchen: id hier löschen = freischalten */
+var DEFAULT_LOCKED=['deanston','brigantia','williams','birnerla','diciotto','trentina','amarone','gewuerz','gin-sul','ingefaer','bratapfel'];
+var LOCK_KEY='pb.locked:'+DEFAULT_LOCKED.join(',');
 var S={admin:false,locked:new Set(),locksReady:false,rater:'',cat:'all',q:'',onlyNew:false,open:null,tastings:{},shared:{},mode:'connecting'};
 var db=null,by={},forms={},cards={},secs={},heads={};
 var resolveReady,ready=new Promise(function(r){resolveReady=r});
@@ -210,7 +200,7 @@ var resolveReady,ready=new Promise(function(r){resolveReady=r});
 var NUM={};(function(){var n=0;CATS.forEach(function(c){A.forEach(function(a){if(a.cat===c.k)NUM[a.id]=++n})})})();
 function isLocked(id){return !S.locksReady||S.locked.has(id)}
 function hidden_(id){return isLocked(id)&&!S.admin}
-function saveLocks(){var arr=Array.from(S.locked);if(db){db.doc('config/doors').set({locked:arr,updated:Date.now()}).catch(function(){})}else LS.set('pb.locked',arr)}
+function saveLocks(){var arr=Array.from(S.locked);if(db){db.doc('config/doors').set({locked:arr,updated:Date.now()}).catch(function(){})}else LS.set(LOCK_KEY,arr)}
 function toggleLock(id){S.locksReady=true;if(S.locked.has(id))S.locked.delete(id);else S.locked.add(id);saveLocks();refreshAll()}
 function setAll(lock){S.locksReady=true;S.locked=new Set(lock?A.map(function(a){return a.id}):[]);saveLocks();refreshAll()}
 function applyLock(id){
@@ -378,7 +368,7 @@ function paintStat(id){
 }
 function refreshAll(){
  A.forEach(function(a){applyLock(a.id);syncForm(a.id);paintStat(a.id);paintPhoto(a.id)});
- renderAdmin();applyFilter();renderSummary();
+ renderAdmin();applyFilter();
 }
 
 /* Speichern */
@@ -404,7 +394,7 @@ function flush(id){
 }
 function flushAll(){A.forEach(function(a){var f=forms[a.id];if(f&&(f.dirty||f.t))flush(a.id)})}
 
-/* Filter, Chips, Auswertung */
+/* Filter, Chips */
 function match(a){
  if(S.cat!=='all'&&a.cat!==S.cat)return false;
  if(hidden_(a.id))return !S.q&&!S.onlyNew;
@@ -424,19 +414,6 @@ function renderChips(){
  mk('all','Alle',A.length);
  CATS.forEach(function(c){mk(c.k,c.n,A.filter(function(a){return a.cat===c.k}).length)});
 }
-function renderSummary(){
- var rows=A.filter(function(a){return !hidden_(a.id)}).map(function(a){return{a:a,s:stat(a.id)}}).filter(function(x){return x.s}).sort(function(x,y){return y.s.avg-x.s.avg});
- var ol=$('#rank');ol.replaceChildren();
- rows.forEach(function(x){ol.append(h('li',{text:x.a.name+' · '+de1.format(x.s.avg)+' von 5 ('+x.s.n+')'}))});
- if(!rows.length)ol.append(h('li',{text:'Noch keine Sterne vergeben.'}));
- var lines=[];
- CATS.forEach(function(c){A.filter(function(a){return a.cat===c.k&&!hidden_(a.id)}).forEach(function(a){
-  var rs=(by[a.id]||[]).filter(hasContent);if(!rs.length)return;
-  lines.push(a.name+' ('+c.n+')'+(a.price!=null?' – '+eur.format(a.price)+' / '+lt(a.l):''));
-  rs.forEach(function(r){lines.push('  '+(r.rater||r.rk)+': '+(r.stars?starTxt(r.stars):'ohne Sterne')+((r.tags&&r.tags.length)?' ['+r.tags.join(', ')+']':'')+(r.note?' – '+r.note:''))});
- })});
- $('#exp').value=lines.length?lines.join('\n'):'Noch nichts eingetragen.';
-}
 
 /* Verbindung */
 function useCap(name){try{return Promise.resolve(window.claude&&window.claude.use?window.claude.use(name):null).catch(function(){return null})}catch(e){return Promise.resolve(null)}}
@@ -444,7 +421,7 @@ function connect(){
  var t=setTimeout(function(){if(S.mode==='connecting')setMode('slow')},10000);
  useCap('db').then(function(d){
   clearTimeout(t);db=d;
-  if(!db){S.tastings=mergeT(savedT(),LS.get('pb.t',{}));S.locked=new Set(SAVED&&Array.isArray(SAVED.locked)?SAVED.locked.map(String):LS.get('pb.locked',DEFAULT_LOCKED));S.locksReady=true;reindex();setMode('local');resolveReady();refreshAll();return}
+  if(!db){S.tastings=mergeT(savedT(),LS.get('pb.t',{}));S.locked=new Set(SAVED&&Array.isArray(SAVED.locked)?SAVED.locked.map(String):LS.get(LOCK_KEY,DEFAULT_LOCKED));S.locksReady=true;reindex();setMode('local');resolveReady();refreshAll();return}
   setMode('shared');resolveReady();
   db.collection('tastings').onSnapshot(function(snap){var m={};snap.docs.forEach(function(x){var d=x.data();if(d)m[x.id]=d});S.tastings=m;reindex();refreshAll()},function(){setMode('error')});
   db.doc('config/doors').onSnapshot(function(snap){var d=snap.exists?snap.data():null;S.locked=new Set(d&&Array.isArray(d.locked)?d.locked.map(String):DEFAULT_LOCKED);S.locksReady=true;refreshAll()},function(){S.locked=new Set(DEFAULT_LOCKED);S.locksReady=true;refreshAll()});
@@ -470,7 +447,6 @@ function start(d){
  var rt;r.addEventListener('input',function(){clearTimeout(rt);rt=setTimeout(function(){flushAll();S.rater=r.value;LS.setRaw('pb.rater',S.rater);snapState();refreshAll()},300)});
  var q=$('#q');q.value=S.q;q.addEventListener('input',function(){S.q=q.value.trim();snapState();applyFilter()});
  var on=$('#onlyNew');on.checked=S.onlyNew;on.addEventListener('change',function(){S.onlyNew=on.checked;snapState();applyFilter()});
- $('#copy').addEventListener('click',function(){var m=$('#copyMsg');var txt=$('#exp').value;try{navigator.clipboard.writeText(txt).then(function(){m.textContent='Kopiert ✓'},function(){$('#exp').select();m.textContent='Bitte den markierten Text selbst kopieren.'})}catch(e){$('#exp').select();m.textContent='Bitte den markierten Text selbst kopieren.'}});
  document.addEventListener('visibilitychange',function(){if(document.visibilityState==='hidden')flushAll()});
  window.addEventListener('pagehide',flushAll);
 $('#bakJson').addEventListener('click',doJson);$('#bakHtml').addEventListener('click',doHtml);
